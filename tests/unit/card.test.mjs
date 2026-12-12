@@ -35,6 +35,22 @@ test("selects German and English labels", () => {
   assert.equal(createCard({ language: "en-US" })._text.progress, "Progress");
 });
 
+test("selects Danish labels and falls back to English for other languages", () => {
+  const danish = createCard({ language: "da-DK" });
+  assert.equal(danish._language, "da");
+  assert.equal(danish._text.progress, "Fremskridt");
+  assert.equal(danish._text.run, "Kører");
+  assert.equal(createCard({ language: "sv" })._language, "en");
+
+  const german = createCard({ language: "de" });
+  const english = createCard({ language: "en" });
+  for (const key of Object.keys(english._text)) {
+    assert.equal(typeof danish._text[key], "string", `missing Danish label: ${key}`);
+    assert.equal(typeof german._text[key], "string", `missing German label: ${key}`);
+  }
+  assert.deepEqual(Object.keys(danish._text).sort(), Object.keys(english._text).sort());
+});
+
 test("tracks state availability and running operation states", () => {
   const entities = {
     operation: "sensor.dishwasher_operation",
