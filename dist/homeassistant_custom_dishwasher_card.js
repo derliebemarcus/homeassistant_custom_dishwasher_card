@@ -132,9 +132,51 @@ const TEXT = {
     rinseAidLow: "Refill rinse aid soon",
     rinseAidEmpty: "Refill rinse aid",
   },
+  da: {
+    loading: "Indlæser opvaskemaskine …",
+    missing: "Ingen Home Connect-entiteter fundet.",
+    online: "Online",
+    offline: "Offline",
+    remote: "Fjernstart",
+    noRemote: "Ingen fjernstart",
+    open: "Låge åben",
+    closed: "Låge lukket",
+    locked: "Låst",
+    progress: "Fremskridt",
+    finish: "Færdig",
+    program: "Program",
+    delay: "Udskudt start",
+    options: "Indstillinger",
+    now: "Nu",
+    active: "Aktiv",
+    off: "Fra",
+    powerOn: "Tænd",
+    stop: "Stop program",
+    confirm: "Vil du virkelig stoppe det igangværende program?",
+    noProgram: "Intet program valgt",
+    inactive: "Inaktiv",
+    ready: "Klar",
+    delayedstart: "Start planlagt",
+    run: "Kører",
+    pause: "På pause",
+    actionrequired: "Handling påkrævet",
+    finished: "Færdig",
+    error: "Fejl",
+    aborting: "Afbryder",
+    unknown: "Ukendt status",
+    intensiveZone: "Intensivzone",
+    varioSpeed: "VarioSpeed+",
+    hygiene: "Hygiene+",
+    halfLoad: "Halv fyldning",
+    silence: "Silence on demand",
+    saltLow: "Påfyld snart salt",
+    saltEmpty: "Påfyld salt",
+    rinseAidLow: "Påfyld snart afspændingsmiddel",
+    rinseAidEmpty: "Påfyld afspændingsmiddel",
+  },
 };
 
-const LOCALES = { de: "de-CH", en: "en-GB" };
+const LOCALES = { de: "de-CH", en: "en-GB", da: "da-DK" };
 
 class DishwasherCard extends HTMLElement {
   constructor() {
@@ -186,7 +228,9 @@ class DishwasherCard extends HTMLElement {
 
   get _language() {
     const language = String(this._hass?.locale?.language || this._hass?.language || "de").toLowerCase();
-    return language.startsWith("de") ? "de" : "en";
+    if (language.startsWith("de")) return "de";
+    if (language.startsWith("da")) return "da";
+    return "en";
   }
 
   _explicitEntities() {

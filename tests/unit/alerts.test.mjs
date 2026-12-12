@@ -75,11 +75,19 @@ test("labels warnings by supply and severity in every language", () => {
     ["salt", "warning", "Salz bald nachfüllen"],
     ["rinseAid", "critical", "Klarspüler nachfüllen"],
   ]);
+  assert.deepEqual(alerts(createCard({ states, language: "da" })), [
+    ["salt", "warning", "Påfyld snart salt"],
+    ["rinseAid", "critical", "Påfyld afspændingsmiddel"],
+  ]);
 
   const reversed = { [SALT]: entityState("empty"), [RINSE_AID]: entityState("nearly_empty") };
   assert.deepEqual(alerts(createCard({ states: reversed, language: "de" })), [
     ["salt", "critical", "Salz nachfüllen"],
     ["rinseAid", "warning", "Klarspüler bald nachfüllen"],
+  ]);
+  assert.deepEqual(alerts(createCard({ states: reversed, language: "da-DK" })), [
+    ["salt", "critical", "Påfyld salt"],
+    ["rinseAid", "warning", "Påfyld snart afspændingsmiddel"],
   ]);
 });
 

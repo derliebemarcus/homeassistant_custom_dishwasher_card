@@ -14,7 +14,7 @@ A standalone Home Assistant dashboard card for [Home Connect](https://www.home-a
 - Power-on and confirmed programme-stop actions
 - Salt and rinse aid warnings (yellow when nearly empty, red when empty)
 - Responsive layout with reduced-motion support
-- German and English labels
+- German, English and Danish labels
 - No frontend-card dependencies
 
 ## Compatibility
