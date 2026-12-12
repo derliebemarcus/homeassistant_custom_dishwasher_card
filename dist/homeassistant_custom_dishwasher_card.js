@@ -19,7 +19,23 @@ const SUFFIXES = {
   silence: ["_silence", "_silence_on_demand"],
   varioSpeed: ["_vario_speed"],
   stop: ["_stop_program"],
+  salt: ["_salt", "_salt_nearly_empty"],
+  rinseAid: ["_rinse_aid", "_rinse_aid_nearly_empty"],
 };
+
+// Supply level states. Modern Home Connect sensors report empty/nearly_empty/full;
+// the legacy *_nearly_empty event sensors report present/confirmed/off.
+const ALERT_SEVERITY = new Map([
+  ["empty", "critical"],
+  ["nearly_empty", "warning"],
+  ["present", "warning"],
+  ["confirmed", "warning"],
+]);
+
+const ALERTS = [
+  { key: "salt", icon: "mdi:shaker-outline" },
+  { key: "rinseAid", icon: "mdi:water-alert-outline" },
+];
 
 const DEFAULT_PROGRAMS = {
   dishcare_dishwasher_program_intensiv_70: "Intensiv 70 °C",
@@ -69,6 +85,10 @@ const TEXT = {
     hygiene: "Hygiene+",
     halfLoad: "Halbe Beladung",
     silence: "Silence on Demand",
+    saltLow: "Salz bald nachfüllen",
+    saltEmpty: "Salz nachfüllen",
+    rinseAidLow: "Klarspüler bald nachfüllen",
+    rinseAidEmpty: "Klarspüler nachfüllen",
   },
   en: {
     loading: "Loading dishwasher …",
@@ -107,8 +127,14 @@ const TEXT = {
     hygiene: "Hygiene+",
     halfLoad: "Half load",
     silence: "Silence on demand",
+    saltLow: "Refill salt soon",
+    saltEmpty: "Refill salt",
+    rinseAidLow: "Refill rinse aid soon",
+    rinseAidEmpty: "Refill rinse aid",
   },
 };
+
+const LOCALES = { de: "de-CH", en: "en-GB" };
 
 class DishwasherCard extends HTMLElement {
   constructor() {
@@ -136,7 +162,8 @@ class DishwasherCard extends HTMLElement {
       show_options: true,
       ...config,
     };
-    this._entities = config.entities ? { ...config.entities } : null;
+    // With a device_id, entities are discovered and explicit mappings are merged on top.
+    this._entities = config.device_id ? null : this._explicitEntities();
     this._discovering = false;
     this._signature = "";
     this._render();
@@ -158,8 +185,14 @@ class DishwasherCard extends HTMLElement {
   getGridOptions() { return { columns: 12, min_columns: 6, rows: 5, min_rows: 4 }; }
 
   get _language() {
-    const language = this._hass?.locale?.language || this._hass?.language || "de";
-    return String(language).toLowerCase().startsWith("de") ? "de" : "en";
+    const language = String(this._hass?.locale?.language || this._hass?.language || "de").toLowerCase();
+    return language.startsWith("de") ? "de" : "en";
+  }
+
+  _explicitEntities() {
+    return Object.fromEntries(
+      Object.entries(this._config?.entities || {}).filter(([, id]) => typeof id === "string" && id),
+    );
   }
 
   get _text() { return TEXT[this._language]; }
@@ -179,14 +212,21 @@ class DishwasherCard extends HTMLElement {
         .map((entry) => entry.ei || entry.entity_id)
         .filter(Boolean);
 
-      this._entities = {};
+      const discovered = {};
       for (const [key, suffixes] of Object.entries(SUFFIXES)) {
-        const id = ids.find((candidate) => suffixes.some((suffix) => candidate.endsWith(suffix)));
-        if (id) this._entities[key] = id;
+        // Suffixes are listed in order of preference, so modern entities win over legacy ones.
+        for (const suffix of suffixes) {
+          const id = ids.find((candidate) => candidate.endsWith(suffix));
+          if (id) {
+            discovered[key] = id;
+            break;
+          }
+        }
       }
+      this._entities = { ...discovered, ...this._explicitEntities() };
     } catch (error) {
       console.error("dishwasher-card discovery failed", error);
-      this._entities = {};
+      this._entities = this._explicitEntities();
     } finally {
       this._discovering = false;
       this._signature = "";
@@ -242,7 +282,7 @@ class DishwasherCard extends HTMLElement {
     if (!value || ["unknown", "unavailable", "none"].includes(value)) return "";
     const date = new Date(value);
     if (Number.isNaN(date.getTime())) return "";
-    return date.toLocaleTimeString(this._language === "de" ? "de-CH" : "en-GB", {
+    return date.toLocaleTimeString(LOCALES[this._language], {
       hour: "2-digit",
       minute: "2-digit",
     });
@@ -253,6 +293,24 @@ class DishwasherCard extends HTMLElement {
     if (state === "open") return { label: this._text.open, icon: "mdi:door-open", tone: "warning" };
     if (state === "locked") return { label: this._text.locked, icon: "mdi:door-closed-lock", tone: "good" };
     return { label: this._text.closed, icon: "mdi:door-closed", tone: "muted" };
+  }
+
+  _alerts() {
+    return ALERTS.flatMap(({ key, icon }) => {
+      const severity = ALERT_SEVERITY.get(this._state(key)?.state);
+      if (!severity) return [];
+      const label = this._text[`${key}${severity === "critical" ? "Empty" : "Low"}`];
+      return [{ key, icon, severity, label }];
+    });
+  }
+
+  _alertBanner() {
+    const alerts = this._alerts();
+    if (!alerts.length) return "";
+    const buttons = alerts
+      .map(({ key, icon, severity, label }) => `<button class="alert" data-severity="${severity}" data-info="${key}"><ha-icon icon="${icon}"></ha-icon><span>${this._escape(label)}</span></button>`)
+      .join("");
+    return `<div class="alerts" role="status">${buttons}</div>`;
   }
 
   _escape(value) {
@@ -294,6 +352,7 @@ class DishwasherCard extends HTMLElement {
           <div><div class="title">${this._escape(this._config.title)}</div><div class="subtitle">${this._escape(this._programLabel(program))}</div></div>
           ${this._state("connectivity") ? `<button class="status ${online ? "good" : "bad"}" data-info="connectivity"><span></span>${online ? t.online : t.offline}</button>` : ""}
         </header>
+        ${this._alertBanner()}
         <div class="hero">
           <div class="visual ${running ? "running" : ""}">
             <svg viewBox="0 0 140 140"><circle class="track" cx="70" cy="70" r="58"></circle><circle class="value" cx="70" cy="70" r="58" style="stroke-dasharray:${circumference};stroke-dashoffset:${offset}"></circle></svg>
@@ -391,7 +450,7 @@ class DishwasherCard extends HTMLElement {
     return `<style>
       :host{display:block;container-type:inline-size}ha-card{overflow:hidden}.card{padding:20px;color:var(--primary-text-color)}header{display:flex;justify-content:space-between;gap:16px;margin-bottom:12px}.title{font-size:1.25rem;font-weight:700}.subtitle,.program{color:var(--secondary-text-color);margin-top:3px}.status,.pill{border:0;border-radius:999px;background:var(--secondary-background-color);padding:7px 10px;display:inline-flex;align-items:center;gap:6px;cursor:pointer;color:inherit;white-space:nowrap}.status span{width:7px;height:7px;border-radius:50%;background:currentColor}.good{color:var(--success-color,#43a047)}.bad{color:var(--error-color,#db4437)}.warning{color:var(--warning-color,#f9a825)}.muted{color:var(--secondary-text-color)}
       .hero{display:grid;grid-template-columns:170px 1fr;align-items:center;gap:20px;padding:4px 0 16px}.visual{width:160px;height:160px;position:relative;display:grid;place-items:center;margin:auto}.visual svg{position:absolute;inset:0;width:100%;height:100%;transform:rotate(-90deg)}circle{fill:none;stroke-width:8}.track{stroke:var(--divider-color)}.value{stroke:var(--accent);stroke-linecap:round;transition:stroke-dashoffset .4s}.machine{width:84px;height:84px;border-radius:26px;display:grid;place-items:center;background:var(--secondary-background-color);color:var(--accent);position:relative;box-shadow:inset 0 0 0 1px var(--divider-color)}.machine ha-icon{--mdc-icon-size:52px}.running .machine{animation:pulse 2s ease-in-out infinite}.machine i{position:absolute;border:2px solid var(--accent);border-radius:50%;opacity:0;animation:bubble 2.4s ease-in-out infinite}.b1{width:8px;height:8px;left:18px;bottom:15px}.b2{width:5px;height:5px;left:40px;bottom:10px;animation-delay:.7s!important}.b3{width:10px;height:10px;right:17px;bottom:17px;animation-delay:1.3s!important}.percent{position:absolute;bottom:-2px;background:var(--ha-card-background,var(--card-background-color));padding:2px 8px;border-radius:99px;display:flex;gap:4px;align-items:baseline}.percent small{color:var(--secondary-text-color)}.operation{font-size:1.7rem;font-weight:750}.operation.run{color:var(--success-color,#43a047)}.operation.pause,.operation.delayedstart{color:var(--warning-color,#f9a825)}.operation.error{color:var(--error-color,#db4437)}.facts{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-top:18px}.facts>div{display:flex;gap:8px;align-items:center}.facts ha-icon,section>label ha-icon{color:var(--accent)}.facts span{display:flex;flex-direction:column}.facts small{color:var(--secondary-text-color)}
-      .pills{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:14px}.pill ha-icon{--mdc-icon-size:17px}section{border-top:1px solid var(--divider-color);padding-top:14px;margin-top:14px}section>label{display:flex;align-items:center;gap:7px;color:var(--secondary-text-color);font-size:.8rem;font-weight:650;margin-bottom:9px}.select{position:relative}.select select{width:100%;appearance:none;border:1px solid var(--divider-color);border-radius:12px;padding:12px 42px 12px 13px;background:var(--secondary-background-color);color:var(--primary-text-color)}.select>ha-icon{position:absolute;right:12px;top:50%;transform:translateY(-50%);pointer-events:none}.segments{display:grid;grid-template-columns:repeat(3,1fr);gap:7px}.segments button,.option{border:1px solid var(--divider-color);border-radius:11px;background:var(--secondary-background-color);color:inherit;cursor:pointer}.segments button{padding:9px}.options{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}.option{padding:11px;display:flex;align-items:center;gap:10px;text-align:left}.option span{display:flex;flex-direction:column}.option small{color:var(--secondary-text-color);margin-top:2px}.option.active{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,var(--secondary-background-color))}.option.active ha-icon{color:var(--accent)}footer{display:flex;gap:9px;margin-top:18px}.action{flex:1;border:0;border-radius:12px;min-height:44px;display:flex;align-items:center;justify-content:center;gap:8px;font-weight:700;cursor:pointer}.primary{background:var(--accent);color:var(--text-primary-color,#fff)}.danger{background:color-mix(in srgb,var(--error-color,#db4437) 14%,var(--secondary-background-color));color:var(--error-color,#db4437)}.message{min-height:120px;padding:24px;display:flex;align-items:center;justify-content:center;gap:10px;color:var(--secondary-text-color)}.error{color:var(--error-color,#db4437)}.spinner{width:24px;height:24px;border:3px solid var(--divider-color);border-top-color:var(--primary-color);border-radius:50%;animation:spin .8s linear infinite}
+      .pills{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:14px}.pill ha-icon{--mdc-icon-size:17px}section{border-top:1px solid var(--divider-color);padding-top:14px;margin-top:14px}section>label{display:flex;align-items:center;gap:7px;color:var(--secondary-text-color);font-size:.8rem;font-weight:650;margin-bottom:9px}.select{position:relative}.select select{width:100%;appearance:none;border:1px solid var(--divider-color);border-radius:12px;padding:12px 42px 12px 13px;background:var(--secondary-background-color);color:var(--primary-text-color)}.select>ha-icon{position:absolute;right:12px;top:50%;transform:translateY(-50%);pointer-events:none}.segments{display:grid;grid-template-columns:repeat(3,1fr);gap:7px}.segments button,.option{border:1px solid var(--divider-color);border-radius:11px;background:var(--secondary-background-color);color:inherit;cursor:pointer}.segments button{padding:9px}.options{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}.option{padding:11px;display:flex;align-items:center;gap:10px;text-align:left}.option span{display:flex;flex-direction:column}.option small{color:var(--secondary-text-color);margin-top:2px}.option.active{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,var(--secondary-background-color))}.option.active ha-icon{color:var(--accent)}footer{display:flex;gap:9px;margin-top:18px}.action{flex:1;border:0;border-radius:12px;min-height:44px;display:flex;align-items:center;justify-content:center;gap:8px;font-weight:700;cursor:pointer}.primary{background:var(--accent);color:var(--text-primary-color,#fff)}.danger{background:color-mix(in srgb,var(--error-color,#db4437) 14%,var(--secondary-background-color));color:var(--error-color,#db4437)}.alerts{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}.alert{--tone:var(--warning-color,#f9a825);flex:1 1 180px;border:1px solid color-mix(in srgb,var(--tone) 55%,transparent);border-radius:12px;padding:10px 12px;display:flex;align-items:center;gap:8px;font:inherit;font-weight:650;text-align:left;cursor:pointer;color:var(--primary-text-color);background:color-mix(in srgb,var(--tone) 16%,var(--ha-card-background,var(--card-background-color,#fff)))}.alert[data-severity="critical"]{--tone:var(--error-color,#db4437)}.alert ha-icon{color:var(--tone);flex:none}.message{min-height:120px;padding:24px;display:flex;align-items:center;justify-content:center;gap:10px;color:var(--secondary-text-color)}.error{color:var(--error-color,#db4437)}.spinner{width:24px;height:24px;border:3px solid var(--divider-color);border-top-color:var(--primary-color);border-radius:50%;animation:spin .8s linear infinite}
       @keyframes spin{to{transform:rotate(360deg)}}@keyframes pulse{50%{transform:scale(1.04)}}@keyframes bubble{0%{transform:translateY(0) scale(.6);opacity:0}25%{opacity:.8}100%{transform:translateY(-48px) scale(1.15);opacity:0}}
       @container(max-width:430px){.card{padding:16px}.hero{grid-template-columns:1fr;gap:8px}.visual{width:145px;height:145px}.summary{text-align:center}.operation{font-size:1.45rem}.facts{justify-content:center}.pills{justify-content:center}}@container(max-width:320px){.options,.facts{grid-template-columns:1fr}footer{flex-direction:column}}@media(prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;transition-duration:.01ms!important}}
     </style><ha-card>${content}</ha-card>`;

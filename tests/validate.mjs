@@ -55,6 +55,8 @@ for (const expected of [
   'globalThis.customCards',
   'hass.entities',
   'device_id',
+  '_rinse_aid',
+  'nearly_empty',
 ]) {
   assert.ok(source.includes(expected), `missing required feature: ${expected}`);
 }
