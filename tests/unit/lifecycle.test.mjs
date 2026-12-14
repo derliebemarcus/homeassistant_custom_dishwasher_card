@@ -23,8 +23,7 @@ test("validates configuration and exposes layout metadata", () => {
   assert.deepEqual(card.getGridOptions(), {
     columns: 12,
     min_columns: 6,
-    rows: 5,
-    min_rows: 4,
+    rows: "auto",
   });
 
   card.setConfig({
